@@ -1,12 +1,11 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
-// ── Design Tokens ─────────────────────────────────────────────────────────────
 const C = {
   bg: "#0A0A0C",
   surface: "#131316",
   card: "#1A1A1F",
   border: "#25252D",
-  accent: "#C8F135",       // electric lime — owner power, not member motivation
+  accent: "#C8F135",
   accentDark: "#2A3A0A",
   blue: "#4F8EF7",
   blueDark: "#1A2A50",
@@ -21,77 +20,174 @@ const C = {
   dim: "#45455A",
 };
 
-// ── Seed Data ─────────────────────────────────────────────────────────────────
-const SEED_MEMBERS = [
-  { id: 1, name: "Sarah Johnson",   phone: "555-0101", plan: "Premium", status: "active",   joined: "Jan 12, 2025", nextBill: "Jul 12, 2026", paid: true,  amount: 79 },
-  { id: 2, name: "Marcus Lee",      phone: "555-0102", plan: "Basic",   status: "active",   joined: "Mar 5, 2025",  nextBill: "Jul 5, 2026",  paid: true,  amount: 39 },
-  { id: 3, name: "Priya Sharma",    phone: "555-0103", plan: "Premium", status: "expired",  joined: "Sep 1, 2024",  nextBill: "Jun 1, 2026",  paid: false, amount: 79 },
-  { id: 4, name: "Jake Torres",     phone: "555-0104", plan: "Basic",   status: "active",   joined: "Feb 20, 2025", nextBill: "Jul 20, 2026", paid: true,  amount: 39 },
-  { id: 5, name: "Amelia Chen",     phone: "555-0105", plan: "Annual",  status: "active",   joined: "Dec 10, 2024", nextBill: "Dec 10, 2026", paid: true,  amount: 399 },
-  { id: 6, name: "Devon Williams",  phone: "555-0106", plan: "Basic",   status: "inactive", joined: "May 3, 2025",  nextBill: "—",            paid: false, amount: 0 },
-];
-
 const PLANS = [
-  { name: "Basic",   price: 39,  color: C.blue,   features: ["Gym access", "Locker room"] },
-  { name: "Premium", price: 79,  color: C.accent,  features: ["Gym access", "All classes", "Locker room", "Guest passes"] },
-  { name: "Annual",  price: 399, color: C.orange,  features: ["Everything in Premium", "12 months prepaid", "Free PT session"] },
+  { name: "One Month",  price: 600,  duration: 1,  color: "#4F8EF7",  features: ["Gym access", "Locker room"] },
+  { name: "3 Months",   price: 1600, duration: 3,  color: "#C8F135",  features: ["Gym access", "Locker room", "Discount on renewal"] },
+  { name: "Annual",     price: 6800, duration: 12, color: "#F7A535",  features: ["Full year access", "Locker room", "Best value"] },
+  { name: "Special",    price: 1000, duration: 1,  color: "#35F7A5",  features: ["Gym access", "All facilities", "Special member benefits"] },
 ];
 
-const SEED_CLASSES = [
-  { id: 1, name: "HIIT Blast",       trainer: "Coach Dana",  day: "Mon", time: "7:00 AM",  spots: 15, enrolled: 12, color: C.red },
-  { id: 2, name: "Yoga Flow",        trainer: "Instructor Mia", day: "Mon", time: "6:00 PM", spots: 20, enrolled: 18, color: C.blue },
-  { id: 3, name: "Spin Cycle",       trainer: "Coach Rex",   day: "Tue", time: "6:00 AM",  spots: 12, enrolled: 12, color: C.orange },
-  { id: 4, name: "Strength Circuit", trainer: "Coach Dana",  day: "Wed", time: "7:00 AM",  spots: 10, enrolled: 7,  color: C.accent },
-  { id: 5, name: "Pilates Core",     trainer: "Instructor Mia", day: "Thu", time: "9:00 AM", spots: 15, enrolled: 10, color: C.green },
-  { id: 6, name: "Boxing Basics",    trainer: "Coach Rex",   day: "Fri", time: "5:30 PM",  spots: 12, enrolled: 9,  color: C.red },
-  { id: 7, name: "Weekend Flow",     trainer: "Instructor Mia", day: "Sat", time: "10:00 AM", spots: 20, enrolled: 14, color: C.blue },
-];
+const INDIAN_MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 
-const DAYS_ORDER = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+function fmtDate(dateStr) {
+  if (!dateStr) return "—";
+  const d = new Date(dateStr);
+  return d.getDate() + " " + INDIAN_MONTHS[d.getMonth()] + " " + d.getFullYear();
+}
 
-// ── Shared UI ─────────────────────────────────────────────────────────────────
+function addMonths(dateStr, months) {
+  const d = new Date(dateStr);
+  d.setMonth(d.getMonth() + months);
+  return d.toISOString().split("T")[0];
+}
+
+function today() {
+  return new Date().toISOString().split("T")[0];
+}
+
+function daysRemaining(paidTill) {
+  if (!paidTill) return 0;
+  const diff = new Date(paidTill) - new Date(today());
+  return Math.ceil(diff / (1000 * 60 * 60 * 24));
+}
+
+// Kitne mahine se member hai (join date se aaj tak)
+function monthsSinceJoin(joinDate) {
+  if (!joinDate) return 0;
+  const start = new Date(joinDate);
+  const end = new Date(today());
+  let months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
+  if (end.getDate() < start.getDate()) months -= 1;
+  return Math.max(0, months);
+}
+
+// Agar paidTill nikal gayi hai (naya mahina/cycle shuru ho gaya), to automatically unpaid kar do
+// Aur amount ko 1-month equivalent rate pe set karo (e.g. 3-month plan ka 1600 → 600/month)
+function applyAutoUnpaid(members) {
+  const t = today();
+  let changed = false;
+  const updated = members.map(m => {
+    if (m.status === "active" && m.paid && m.paidTill && new Date(m.paidTill) < new Date(t)) {
+      changed = true;
+      // Next due amount = 1 mahine ka rate (plan price / duration)
+      const plan = PLANS.find(p => p.name === m.plan);
+      const monthlyAmount = plan ? Math.round(plan.price / plan.duration) : m.amount;
+      return { ...m, paid: false, amount: monthlyAmount };
+    }
+    return m;
+  });
+  return changed ? updated : members;
+}
+
+// Kitne din se overdue hai (paidTill nikal gaye kitne din ho gaye)
+function overdueDays(paidTill) {
+  if (!paidTill) return 0;
+  const d = daysRemaining(paidTill);
+  return d < 0 ? Math.abs(d) : 0;
+}
+
+// Kitne "cycles" (mahine ke plan ke hisaab se) ka dues baaki hai — sirf display ke liye
+// (overdue din ko plan duration mein convert karta hai, taaki "X mahine ka dues" dikhaya ja sake)
+function pendingCycles(member) {
+  const plan = PLANS.find(p => p.name === member.plan);
+  if (!plan) return 0;
+  const oDays = overdueDays(member.paidTill);
+  if (oDays === 0) return member.paid ? 0 : 1;
+  const avgCycleDays = plan.duration * 30;
+  return Math.max(1, Math.ceil(oDays / avgCycleDays));
+}
+
+// Total pending due amount — overdue mahine ginke monthly rate se multiply karta hai
+// (e.g. 3-month plan ka Rs.1600 → monthly rate = 1600/3 = ~533/mahina)
+// 60 din overdue = 2 mahine → 2 × 533 = Rs.1067
+function pendingDueAmount(member) {
+  const plan = PLANS.find(p => p.name === member.plan);
+  if (!plan) return 0;
+  const oDays = overdueDays(member.paidTill);
+  if (oDays === 0) return member.paid ? 0 : member.amount;
+  const monthlyRate = Math.round(plan.price / plan.duration);
+  const overdueMonths = Math.ceil(oDays / 30);
+  return monthlyRate * overdueMonths;
+}
+
+// Ek payment history entry ka kisi diye gaye mahine (year, month 0-indexed) mein "accrued" revenue share
+// 1-mahine wale plans (One Month, Special) ka pura amount usi mahine count hota hai jab payment hui —
+// split nahi karte chhote plans ko. Sirf multi-month plans (3 Months, Annual) ka amount unke pure
+// cover period mein roz ke rate se baant ke har mahine mein uska hissa dikhaya jata hai.
+function entryMonthShare(entry, year, month) {
+  if (!entry.date) return 0;
+  const plan = PLANS.find(p => p.name === entry.plan);
+  const start = new Date(entry.date);
+
+  // 1-mahine ka plan: pura amount sirf payment wale mahine mein count hoga
+  if (!plan || plan.duration <= 1) {
+    return (start.getFullYear() === year && start.getMonth() === month) ? entry.amount : 0;
+  }
+
+  if (!entry.paidTill) return 0;
+  const end = new Date(entry.paidTill);
+  const totalDays = Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)));
+  const perDay = entry.amount / totalDays;
+
+  // Is calendar month ka range
+  const monthStart = new Date(year, month, 1);
+  const monthEnd = new Date(year, month + 1, 0); // mahine ka last din
+
+  // Overlap nikalo: [start, end] aur [monthStart, monthEnd] ke beech
+  const overlapStart = start > monthStart ? start : monthStart;
+  const overlapEnd = end < monthEnd ? end : monthEnd;
+  const overlapDays = Math.max(0, Math.round((overlapEnd - overlapStart) / (1000 * 60 * 60 * 24)) + 1);
+
+  return Math.round(perDay * overlapDays);
+}
+
 function Card({ children, style = {}, onClick }) {
   return (
     <div onClick={onClick} style={{
-      background: C.card, border: `1px solid ${C.border}`,
+      background: "#1A1A1F", border: "1px solid #25252D",
       borderRadius: 14, padding: 16, cursor: onClick ? "pointer" : "default", ...style
     }}>{children}</div>
   );
 }
 
-function Pill({ label, color = C.accent, bg }) {
+function Pill({ label, color = "#C8F135" }) {
   return (
     <span style={{
-      background: bg || color + "22", color, fontSize: 11, fontWeight: 800,
-      padding: "3px 9px", borderRadius: 20, letterSpacing: 0.4,
+      background: color + "22", color, fontSize: 11, fontWeight: 800,
+      padding: "3px 9px", borderRadius: 20, letterSpacing: 0.4, whiteSpace: "nowrap"
     }}>{label}</span>
   );
 }
 
-function Btn({ children, onClick, variant = "primary", style = {}, small = false }) {
+function Btn({ children, onClick, variant = "primary", style = {}, small = false, disabled = false }) {
   const base = {
-    border: "none", borderRadius: 10, fontWeight: 800, cursor: "pointer",
+    border: "none", borderRadius: 10, fontWeight: 800,
+    cursor: disabled ? "not-allowed" : "pointer",
     fontFamily: "inherit", transition: "opacity .15s",
     padding: small ? "7px 14px" : "12px 18px",
-    fontSize: small ? 12 : 14,
+    fontSize: small ? 12 : 14, opacity: disabled ? 0.4 : 1,
   };
   const v = {
-    primary: { background: C.accent, color: "#0A0A0C" },
-    ghost:   { background: "transparent", color: C.accent, border: `1px solid ${C.accentDark}` },
-    danger:  { background: C.redDark, color: C.red, border: `1px solid ${C.red}33` },
-    blue:    { background: C.blueDark, color: C.blue, border: `1px solid ${C.blue}33` },
-    success: { background: C.greenDark, color: C.green, border: `1px solid ${C.green}33` },
+    primary: { background: "#C8F135", color: "#0A0A0C" },
+    ghost:   { background: "transparent", color: "#C8F135", border: "1px solid #2A3A0A" },
+    danger:  { background: "#3A1010", color: "#F75555", border: "1px solid #F7555533" },
+    blue:    { background: "#1A2A50", color: "#4F8EF7", border: "1px solid #4F8EF733" },
+    success: { background: "#0A3A25", color: "#35F7A5", border: "1px solid #35F7A533" },
+    orange:  { background: "#3A2A0A", color: "#F7A535", border: "1px solid #F7A53533" },
   };
-  return <button onClick={onClick} style={{ ...base, ...v[variant], ...style }}>{children}</button>;
+  return <button onClick={disabled ? undefined : onClick} style={{ ...base, ...v[variant], ...style }}>{children}</button>;
 }
 
-function StatCard({ icon, label, value, sub, color = C.accent }) {
+function StatCard({ icon, label, value, sub, color = "#C8F135" }) {
   return (
-    <Card style={{ flex: 1 }}>
-      <div style={{ fontSize: 22 }}>{icon}</div>
-      <div style={{ fontSize: 26, fontWeight: 900, color, marginTop: 6, lineHeight: 1 }}>{value}</div>
-      <div style={{ fontSize: 12, color: C.sub, marginTop: 4 }}>{label}</div>
-      {sub && <div style={{ fontSize: 11, color: C.dim, marginTop: 2 }}>{sub}</div>}
+    <Card style={{ flex: 1, position: "relative", overflow: "hidden", paddingTop: 14 }}>
+      <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: 3, background: color }} />
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <div style={{ fontSize: 19 }}>{icon}</div>
+      </div>
+      <div style={{ fontSize: 26, fontWeight: 900, color, marginTop: 8, lineHeight: 1, letterSpacing: -0.5 }}>{value}</div>
+      <div style={{ fontSize: 11, color: "#7A7A90", marginTop: 5, fontWeight: 700, letterSpacing: 0.3, textTransform: "uppercase" }}>{label}</div>
+      {sub && <div style={{ fontSize: 11, color: "#45455A", marginTop: 2 }}>{sub}</div>}
     </Card>
   );
 }
@@ -103,13 +199,13 @@ function Modal({ title, onClose, children }) {
       display: "flex", alignItems: "flex-end", justifyContent: "center"
     }} onClick={onClose}>
       <div onClick={e => e.stopPropagation()} style={{
-        background: C.card, borderRadius: "20px 20px 0 0", border: `1px solid ${C.border}`,
-        width: "100%", maxWidth: 430, maxHeight: "85vh", overflowY: "auto",
+        background: "#1A1A1F", borderRadius: "20px 20px 0 0", border: "1px solid #25252D",
+        width: "100%", maxWidth: 430, maxHeight: "90vh", overflowY: "auto",
         padding: "20px 20px 40px"
       }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
-          <div style={{ fontWeight: 900, fontSize: 18, color: C.text }}>{title}</div>
-          <button onClick={onClose} style={{ background: C.border, border: "none", color: C.sub, width: 32, height: 32, borderRadius: "50%", cursor: "pointer", fontSize: 18, fontFamily: "inherit" }}>×</button>
+          <div style={{ fontWeight: 900, fontSize: 18, color: "#EEEEF5" }}>{title}</div>
+          <button onClick={onClose} style={{ background: "#25252D", border: "none", color: "#7A7A90", width: 32, height: 32, borderRadius: "50%", cursor: "pointer", fontSize: 18, fontFamily: "inherit" }}>x</button>
         </div>
         {children}
       </div>
@@ -120,10 +216,10 @@ function Modal({ title, onClose, children }) {
 function Input({ label, ...props }) {
   return (
     <div style={{ marginBottom: 14 }}>
-      {label && <div style={{ fontSize: 12, color: C.sub, fontWeight: 700, marginBottom: 6, letterSpacing: 0.5 }}>{label}</div>}
+      {label && <div style={{ fontSize: 12, color: "#7A7A90", fontWeight: 700, marginBottom: 6, letterSpacing: 0.5 }}>{label}</div>}
       <input {...props} style={{
-        width: "100%", boxSizing: "border-box", background: C.surface,
-        border: `1px solid ${C.border}`, borderRadius: 10, color: C.text,
+        width: "100%", boxSizing: "border-box", background: "#131316",
+        border: "1px solid #25252D", borderRadius: 10, color: "#EEEEF5",
         padding: "11px 14px", fontSize: 14, fontFamily: "inherit", ...props.style
       }} />
     </div>
@@ -133,92 +229,161 @@ function Input({ label, ...props }) {
 function Select({ label, children, ...props }) {
   return (
     <div style={{ marginBottom: 14 }}>
-      {label && <div style={{ fontSize: 12, color: C.sub, fontWeight: 700, marginBottom: 6, letterSpacing: 0.5 }}>{label}</div>}
+      {label && <div style={{ fontSize: 12, color: "#7A7A90", fontWeight: 700, marginBottom: 6, letterSpacing: 0.5 }}>{label}</div>}
       <select {...props} style={{
-        width: "100%", background: C.surface, border: `1px solid ${C.border}`,
-        borderRadius: 10, color: C.text, padding: "11px 14px", fontSize: 14, fontFamily: "inherit"
+        width: "100%", background: "#131316", border: "1px solid #25252D",
+        borderRadius: 10, color: "#EEEEF5", padding: "11px 14px", fontSize: 14, fontFamily: "inherit"
       }}>{children}</select>
     </div>
   );
 }
 
 // ── Dashboard ─────────────────────────────────────────────────────────────────
-function Dashboard({ members, classes, payments }) {
+function Dashboard({ members, onReset }) {
   const active = members.filter(m => m.status === "active").length;
-  const overdue = members.filter(m => !m.paid && m.status !== "inactive").length;
-  const monthRevenue = members.filter(m => m.paid).reduce((a, m) => a + m.amount, 0);
-  const todayDay = DAYS_ORDER[new Date().getDay() === 0 ? 6 : new Date().getDay() - 1];
-  const todayClasses = classes.filter(c => c.day === todayDay);
-  const fullClasses = classes.filter(c => c.enrolled >= c.spots).length;
+  const overdue = members.filter(m => !m.paid && m.status === "active").length;
+
+  // Is mahine ka actual revenue = har payment ka uska "is mahine ka hissa" (accrual basis)
+  // Annual/3-month plan ka payment pure cover period mein roz ke hisaab se baant jata hai
+  const now = new Date();
+  const monthRevenue = members.reduce((sum, m) => {
+    const history = m.paymentHistory || [];
+    const thisMonthTotal = history.reduce((s, h) => s + entryMonthShare(h, now.getFullYear(), now.getMonth()), 0);
+    return sum + thisMonthTotal;
+  }, 0);
+
+  const [showConfirm, setShowConfirm] = useState(false);
+  const todayStr = today();
+
+  const expiringSoon = members.filter(m => {
+    const days = daysRemaining(m.paidTill);
+    return m.status === "active" && days >= 0 && days <= 7;
+  });
+
+  const weekDay = ["SUNDAY","MONDAY","TUESDAY","WEDNESDAY","THURSDAY","FRIDAY","SATURDAY"][new Date().getDay()];
 
   return (
-    <div style={{ padding: "20px 16px 100px" }}>
-      <div style={{ marginBottom: 22 }}>
-        <div style={{ fontSize: 13, color: C.sub }}>Good morning 👋</div>
-        <div style={{ fontSize: 26, fontWeight: 900, color: C.text, lineHeight: 1.15 }}>
-          Your gym, <span style={{ color: C.accent }}>at a glance</span>
+    <div style={{ padding: "0 0 100px" }}>
+      {/* Hero band */}
+      <div style={{
+        position: "relative", overflow: "hidden",
+        background: "linear-gradient(160deg, #15170D 0%, #0A0A0C 65%)",
+        padding: "22px 16px 26px", marginBottom: 20,
+        borderBottom: "1px solid #25252D",
+      }}>
+        <div style={{
+          position: "absolute", top: -40, right: -40, width: 160, height: 160,
+          borderRadius: "50%", background: "#C8F13522", filter: "blur(2px)"
+        }} />
+        <div style={{
+          position: "absolute", bottom: -60, left: -30, width: 140, height: 140,
+          borderRadius: "50%", border: "2px solid #C8F13522"
+        }} />
+        <div style={{ position: "relative" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+            <span style={{
+              fontSize: 10, fontWeight: 900, letterSpacing: 1.5, color: "#0A0A0C",
+              background: "#C8F135", padding: "3px 9px", borderRadius: 4
+            }}>{weekDay}</span>
+            <span style={{ fontSize: 11, color: "#7A7A90", fontWeight: 700, letterSpacing: 0.5 }}>
+              {new Date().getDate()} {INDIAN_MONTHS[new Date().getMonth()]} {new Date().getFullYear()}
+            </span>
+          </div>
+          <div style={{ fontSize: 28, fontWeight: 900, color: "#EEEEF5", lineHeight: 1.05, letterSpacing: -0.5 }}>
+            NO PAIN.<br />
+            <span style={{ color: "#C8F135" }}>NO GAIN.</span>
+          </div>
+          <div style={{ fontSize: 13, color: "#7A7A90", marginTop: 8, fontWeight: 600 }}>
+            {active > 0
+              ? active + " warriors grinding today 🔥"
+              : "Floor's empty — time to fill it up 🏋️"}
+          </div>
         </div>
       </div>
 
-      {/* Stats */}
-      <div style={{ display: "flex", gap: 10, marginBottom: 14 }}>
-        <StatCard icon="👥" label="Active Members" value={active} sub={`${members.length} total`} color={C.accent} />
-        <StatCard icon="💰" label="Monthly Revenue" value={`$${monthRevenue}`} sub={`${overdue} overdue`} color={C.green} />
-      </div>
-      <div style={{ display: "flex", gap: 10, marginBottom: 22 }}>
-        <StatCard icon="⚠️" label="Overdue Payments" value={overdue} color={overdue > 0 ? C.red : C.green} />
-        <StatCard icon="🏋️" label="Classes Today" value={todayClasses.length} sub={`${fullClasses} full`} color={C.blue} />
-      </div>
+      <div style={{ padding: "0 16px" }}>
+        <div style={{ display: "flex", gap: 10, marginBottom: 10 }}>
+          <StatCard icon="👥" label="Active Members" value={active} sub={members.length + " total"} color="#C8F135" />
+          <StatCard icon="💰" label="Is Mahine Revenue" value={"Rs." + monthRevenue} sub={overdue + " baaki"} color="#35F7A5" />
+        </div>
+        <div style={{ display: "flex", gap: 10, marginBottom: 24 }}>
+          <StatCard icon="⚠️" label="Payment Baaki" value={overdue} color={overdue > 0 ? "#F75555" : "#35F7A5"} />
+          <StatCard icon="✅" label="Paid Members" value={members.filter(m => m.paid).length} color="#4F8EF7" />
+        </div>
 
-      {/* Overdue members */}
-      {overdue > 0 && (
-        <>
-          <div style={{ fontSize: 12, color: C.red, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10 }}>⚠️ Overdue Payments</div>
-          {members.filter(m => !m.paid && m.status !== "inactive").map(m => (
-            <Card key={m.id} style={{ marginBottom: 10, borderColor: C.red + "44" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <div>
-                  <div style={{ fontWeight: 800, color: C.text }}>{m.name}</div>
-                  <div style={{ fontSize: 12, color: C.sub, marginTop: 2 }}>{m.plan} · Due {m.nextBill}</div>
+        {/* Expiring soon */}
+        {expiringSoon.length > 0 && (
+          <>
+            <div style={{ fontSize: 12, color: "#F7A535", fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10 }}>
+              ⏰ Jald Expire Hone Wale ({expiringSoon.length})
+            </div>
+            {expiringSoon.map(m => (
+              <Card key={m.id} style={{ marginBottom: 10, borderColor: "#F7A53544" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    <div style={{ fontWeight: 800, color: "#EEEEF5" }}>{m.name}</div>
+                    <div style={{ fontSize: 12, color: "#7A7A90", marginTop: 2 }}>{m.plan}</div>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <Pill label={daysRemaining(m.paidTill) === 0 ? "Aaj expire" : daysRemaining(m.paidTill) + " din bache"} color="#F7A535" />
+                  </div>
                 </div>
-                <div style={{ textAlign: "right" }}>
-                  <div style={{ fontWeight: 900, color: C.red }}>${m.amount}</div>
-                  <Pill label="OVERDUE" color={C.red} />
-                </div>
-              </div>
-            </Card>
-          ))}
-        </>
-      )}
+              </Card>
+            ))}
+          </>
+        )}
 
-      {/* Today's classes */}
-      <div style={{ fontSize: 12, color: C.sub, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10, marginTop: 8 }}>Today's Classes</div>
-      {todayClasses.length === 0 ? (
-        <Card><div style={{ color: C.dim, fontSize: 13, textAlign: "center", padding: 8 }}>No classes scheduled today.</div></Card>
-      ) : todayClasses.map(cls => (
-        <Card key={cls.id} style={{ marginBottom: 10 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <div>
-              <div style={{ fontWeight: 800, color: C.text }}>{cls.name}</div>
-              <div style={{ fontSize: 12, color: C.sub, marginTop: 2 }}>{cls.time} · {cls.trainer}</div>
+        {/* Overdue */}
+        {overdue > 0 && (
+          <>
+            <div style={{ fontSize: 12, color: "#F75555", fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10, marginTop: 8 }}>
+              ⚠️ Payment Baaki ({overdue})
             </div>
-            <div style={{ textAlign: "right" }}>
-              <div style={{ fontSize: 13, fontWeight: 800, color: cls.enrolled >= cls.spots ? C.red : C.accent }}>
-                {cls.enrolled}/{cls.spots}
-              </div>
-              <div style={{ fontSize: 11, color: C.dim }}>spots</div>
+            {members.filter(m => !m.paid && m.status === "active").map(m => {
+              const oDays = overdueDays(m.paidTill);
+              return (
+                <Card key={m.id} style={{ marginBottom: 10, borderColor: "#F7555544" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div>
+                      <div style={{ fontWeight: 800, color: "#EEEEF5" }}>{m.name}</div>
+                      <div style={{ fontSize: 12, color: "#7A7A90", marginTop: 2 }}>{m.plan} · Rs.{m.amount}</div>
+                      {oDays > 0 && <div style={{ fontSize: 11, color: "#F75555", marginTop: 2, fontWeight: 700 }}>⏱ {oDays} din se overdue</div>}
+                    </div>
+                    <Pill label="BAAKI" color="#F75555" />
+                  </div>
+                </Card>
+              );
+            })}
+          </>
+        )}
+
+        {members.length === 0 && (
+          <Card style={{ textAlign: "center", padding: 30 }}>
+            <div style={{ fontSize: 40, marginBottom: 12 }}>🏋️</div>
+            <div style={{ color: "#EEEEF5", fontWeight: 800, fontSize: 16 }}>Koi member nahi hai!</div>
+            <div style={{ color: "#7A7A90", fontSize: 13, marginTop: 8 }}>Members tab mein jao aur pehla member add karo.</div>
+          </Card>
+        )}
+
+        <div style={{ marginTop: 30, borderTop: "1px solid #25252D", paddingTop: 20 }}>
+          <Btn variant="danger" style={{ width: "100%" }} onClick={() => setShowConfirm(true)}>
+            🔄 Reset All Data
+          </Btn>
+          <div style={{ fontSize: 11, color: "#45455A", textAlign: "center", marginTop: 8 }}>Ye sab members aur data delete kar dega</div>
+        </div>
+
+        {showConfirm && (
+          <Modal title="Reset All Data?" onClose={() => setShowConfirm(false)}>
+            <div style={{ color: "#7A7A90", fontSize: 14, marginBottom: 20, lineHeight: 1.6 }}>
+              ⚠️ Ye action sab members aur payments delete kar dega. Kya aap sure hain?
             </div>
-          </div>
-          {/* Capacity bar */}
-          <div style={{ marginTop: 10, background: C.border, borderRadius: 4, height: 4 }}>
-            <div style={{
-              width: `${(cls.enrolled / cls.spots) * 100}%`,
-              background: cls.enrolled >= cls.spots ? C.red : cls.color,
-              borderRadius: 4, height: 4, transition: "width .4s"
-            }} />
-          </div>
-        </Card>
-      ))}
+            <div style={{ display: "flex", gap: 10 }}>
+              <Btn variant="ghost" style={{ flex: 1 }} onClick={() => setShowConfirm(false)}>Cancel</Btn>
+              <Btn variant="danger" style={{ flex: 1 }} onClick={() => { onReset(); setShowConfirm(false); }}>Haan, Reset Karo</Btn>
+            </div>
+          </Modal>
+        )}
+      </div>
     </div>
   );
 }
@@ -229,429 +394,555 @@ function Members({ members, setMembers }) {
   const [filter, setFilter] = useState("all");
   const [selected, setSelected] = useState(null);
   const [showAdd, setShowAdd] = useState(false);
-  const [form, setForm] = useState({ name: "", phone: "", plan: "Basic" });
+  const [showDetail, setShowDetail] = useState(null);
+  const [form, setForm] = useState({ name: "", phone: "", plan: "One Month", joinDate: today() });
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(null);
+  const [showRenew, setShowRenew] = useState(null);
 
   const filtered = members.filter(m => {
-    const matchSearch = m.name.toLowerCase().includes(search.toLowerCase()) || m.phone.includes(search);
-    const matchFilter = filter === "all" || m.status === filter || (filter === "overdue" && !m.paid && m.status !== "inactive");
+    const matchSearch = m.name.toLowerCase().includes(search.toLowerCase()) || (m.phone || "").includes(search);
+    const matchFilter =
+      filter === "all" ||
+      m.status === filter ||
+      (filter === "overdue" && !m.paid && m.status === "active") ||
+      (filter === "expiring" && daysRemaining(m.paidTill) <= 7 && daysRemaining(m.paidTill) >= 0 && m.status === "active");
     return matchSearch && matchFilter;
   });
 
-  const statusColor = { active: C.green, expired: C.red, inactive: C.dim };
-  const planColor = { Basic: C.blue, Premium: C.accent, Annual: C.orange };
+  const planColor = { "One Month": "#4F8EF7", "3 Months": "#C8F135", "Annual": "#F7A535", "Special": "#35F7A5" };
 
   const addMember = () => {
-    if (!form.name) return;
+    if (!form.name || !form.joinDate) return;
     const plan = PLANS.find(p => p.name === form.plan);
+    const paidTill = addMonths(form.joinDate, plan.duration);
     setMembers(ms => [...ms, {
-      id: Date.now(), name: form.name, phone: form.phone, plan: form.plan,
-      status: "active", joined: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
-      nextBill: "Jul 22, 2027", paid: false, amount: plan.price
+      id: Date.now(),
+      name: form.name,
+      phone: form.phone,
+      plan: form.plan,
+      status: "active",
+      joinDate: form.joinDate,
+      paidTill: paidTill,
+      paid: true,
+      amount: plan.price,
+      paymentHistory: [{
+        date: form.joinDate,
+        amount: plan.price,
+        plan: form.plan,
+        paidTill: paidTill,
+      }],
     }]);
-    setForm({ name: "", phone: "", plan: "Basic" });
+    setForm({ name: "", phone: "", plan: "One Month", joinDate: today() });
     setShowAdd(false);
   };
 
-  const markPaid = (id) => setMembers(ms => ms.map(m => m.id === id ? { ...m, paid: true } : m));
+  // Paid Mark Karo: agar yeh member ka pehla hi payment hai (paymentHistory empty hai),
+  // to paidTill wahi rahega jo addMember ne already first cycle ke liye set kiya tha —
+  // extend nahi karna, warna ek extra mahina free mil jata hai. Agar yeh repeat payment hai
+  // (member overdue ho gaya tha purane cycle ke baad), tabhi naya cycle aage add hoga.
+  const markPaid = (id) => {
+    setMembers(ms => ms.map(m => {
+      if (m.id !== id) return m;
+      const plan = PLANS.find(p => p.name === m.plan);
+      const isFirstPayment = !m.paymentHistory || m.paymentHistory.length === 0;
+      const newPaidTill = isFirstPayment ? m.paidTill : addMonths(m.paidTill || today(), plan.duration);
+      return {
+        ...m,
+        paid: true,
+        paidTill: newPaidTill,
+        paymentHistory: [...(m.paymentHistory || []), {
+          date: today(),
+          amount: m.amount,
+          plan: m.plan,
+          paidTill: newPaidTill,
+        }]
+      };
+    }));
+  };
+
+  // Renew = payment receive ho gaya, naya plan choose karke naya cycle shuru karo
+  // Naya paidTill hamesha purani paidTill se aage calculate hota hai (chahe wo past mein ho) —
+  // isse agar dues baaki hain to naye plan ke din usmein "kat" jaate hain, free extra din nahi milte
+  const renewMember = (id, newPlanName) => {
+    setMembers(ms => ms.map(m => {
+      if (m.id !== id) return m;
+      const plan = PLANS.find(p => p.name === (newPlanName || m.plan));
+      const base = m.paidTill || today();
+      const nextPaidTill = addMonths(base, plan.duration);
+      const wasOverdueDays = overdueDays(m.paidTill);
+      return {
+        ...m,
+        plan: plan.name,
+        amount: plan.price,
+        paid: true,
+        paidTill: nextPaidTill,
+        paymentHistory: [...(m.paymentHistory || []), {
+          date: today(),
+          amount: plan.price,
+          plan: plan.name,
+          paidTill: nextPaidTill,
+          note: wasOverdueDays > 0 ? wasOverdueDays + " din ka dues is plan se clear hua" : undefined,
+        }],
+      };
+    }));
+  };
+
+  const removeMember = (id) => {
+    setMembers(ms => ms.filter(m => m.id !== id));
+    setSelected(null);
+    setShowDetail(null);
+    setShowDeleteConfirm(null);
+  };
+
   const toggleStatus = (id) => setMembers(ms => ms.map(m => m.id === id ? { ...m, status: m.status === "active" ? "inactive" : "active" } : m));
+
+  const getMemberStatus = (m) => {
+    if (m.status === "inactive") return { label: "INACTIVE", color: "#45455A" };
+    const days = daysRemaining(m.paidTill);
+    if (!m.paid) return { label: "BAAKI", color: "#F75555" };
+    if (days < 0) return { label: "EXPIRED", color: "#F75555" };
+    if (days <= 7) return { label: days + " din bache", color: "#F7A535" };
+    return { label: "ACTIVE", color: "#35F7A5" };
+  };
 
   return (
     <div style={{ padding: "20px 16px 100px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <div style={{ fontSize: 22, fontWeight: 900, color: C.text }}>Members</div>
-        <Btn small onClick={() => setShowAdd(true)}>+ Add Member</Btn>
+        <div style={{ fontSize: 22, fontWeight: 900, color: "#EEEEF5" }}>Members</div>
+        <Btn small onClick={() => setShowAdd(true)}>+ Add</Btn>
       </div>
 
       <input
         value={search} onChange={e => setSearch(e.target.value)}
-        placeholder="Search by name or phone…"
+        placeholder="🔍 Naam ya phone se search karo..."
         style={{
-          width: "100%", boxSizing: "border-box", background: C.card,
-          border: `1px solid ${C.border}`, borderRadius: 12, color: C.text,
+          width: "100%", boxSizing: "border-box", background: "#1A1A1F",
+          border: "1px solid #25252D", borderRadius: 12, color: "#EEEEF5",
           padding: "11px 16px", fontSize: 14, fontFamily: "inherit", marginBottom: 12
         }}
       />
 
-      <div style={{ display: "flex", gap: 8, marginBottom: 16, overflowX: "auto" }}>
-        {["all","active","expired","inactive","overdue"].map(f => (
-          <button key={f} onClick={() => setFilter(f)} style={{
+      <div style={{ display: "flex", gap: 8, marginBottom: 16, overflowX: "auto", paddingBottom: 4 }}>
+        {[
+          { key: "all", label: "Sab" },
+          { key: "active", label: "Active" },
+          { key: "overdue", label: "Baaki" },
+          { key: "expiring", label: "Expiring" },
+          { key: "inactive", label: "Inactive" },
+        ].map(f => (
+          <button key={f.key} onClick={() => setFilter(f.key)} style={{
             whiteSpace: "nowrap", padding: "6px 14px", borderRadius: 20, border: "none",
-            background: filter === f ? C.accent : C.card,
-            color: filter === f ? "#0A0A0C" : C.sub,
-            fontWeight: 800, fontSize: 11, cursor: "pointer", fontFamily: "inherit",
-            textTransform: "capitalize"
-          }}>{f}</button>
+            background: filter === f.key ? "#C8F135" : "#1A1A1F",
+            color: filter === f.key ? "#0A0A0C" : "#7A7A90",
+            fontWeight: 800, fontSize: 11, cursor: "pointer", fontFamily: "inherit"
+          }}>{f.label}</button>
         ))}
       </div>
 
+      <div style={{ fontSize: 12, color: "#7A7A90", marginBottom: 12 }}>{filtered.length} members</div>
+
       {filtered.length === 0 ? (
-        <Card><div style={{ color: C.dim, textAlign: "center", padding: 12, fontSize: 14 }}>No members found.</div></Card>
-      ) : filtered.map(m => (
-        <Card key={m.id} style={{ marginBottom: 10 }} onClick={() => setSelected(selected?.id === m.id ? null : m)}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-            <div>
-              <div style={{ fontWeight: 800, color: C.text, fontSize: 15 }}>{m.name}</div>
-              <div style={{ fontSize: 12, color: C.sub, marginTop: 3 }}>{m.phone}</div>
-              <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
-                <Pill label={m.plan} color={planColor[m.plan] || C.blue} />
-                <Pill label={m.status.toUpperCase()} color={statusColor[m.status]} />
-                {!m.paid && m.status !== "inactive" && <Pill label="OVERDUE" color={C.red} />}
-              </div>
-            </div>
-            <div style={{ textAlign: "right" }}>
-              <div style={{ fontWeight: 900, color: m.amount > 0 ? C.text : C.dim }}>${m.amount}<span style={{ fontSize: 11, color: C.sub }}>/mo</span></div>
-              <div style={{ fontSize: 11, color: C.dim, marginTop: 2 }}>Since {m.joined}</div>
-            </div>
-          </div>
-
-          {selected?.id === m.id && (
-            <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${C.border}` }}>
-              <div style={{ fontSize: 12, color: C.sub, marginBottom: 4 }}>Next billing: <span style={{ color: C.text }}>{m.nextBill}</span></div>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
-                {!m.paid && m.status !== "inactive" && (
-                  <Btn small variant="success" onClick={e => { e.stopPropagation(); markPaid(m.id); }}>✓ Mark Paid</Btn>
-                )}
-                <Btn small variant={m.status === "active" ? "danger" : "blue"} onClick={e => { e.stopPropagation(); toggleStatus(m.id); }}>
-                  {m.status === "active" ? "Deactivate" : "Reactivate"}
-                </Btn>
-              </div>
-            </div>
-          )}
-        </Card>
-      ))}
-
-      {showAdd && (
-        <Modal title="Add New Member" onClose={() => setShowAdd(false)}>
-          <Input label="FULL NAME" placeholder="e.g. Alex Smith" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
-          <Input label="PHONE" placeholder="555-0100" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} />
-          <Select label="MEMBERSHIP PLAN" value={form.plan} onChange={e => setForm(f => ({ ...f, plan: e.target.value }))}>
-            {PLANS.map(p => <option key={p.name} value={p.name}>{p.name} — ${p.price}/mo</option>)}
-          </Select>
-          <Btn onClick={addMember} style={{ width: "100%" }}>Add Member</Btn>
-        </Modal>
-      )}
-    </div>
-  );
-}
-
-// ── Classes ───────────────────────────────────────────────────────────────────
-function Classes({ classes, setClasses }) {
-  const [showAdd, setShowAdd] = useState(false);
-  const [form, setForm] = useState({ name: "", trainer: "", day: "Mon", time: "7:00 AM", spots: 15 });
-
-  const addClass = () => {
-    if (!form.name) return;
-    const colors = [C.accent, C.blue, C.orange, C.green, C.red];
-    setClasses(cs => [...cs, {
-      id: Date.now(), ...form, spots: Number(form.spots), enrolled: 0,
-      color: colors[cs.length % colors.length]
-    }]);
-    setForm({ name: "", trainer: "", day: "Mon", time: "7:00 AM", spots: 15 });
-    setShowAdd(false);
-  };
-
-  const adjustEnrolled = (id, delta) => {
-    setClasses(cs => cs.map(c => c.id === id ? { ...c, enrolled: Math.max(0, Math.min(c.spots, c.enrolled + delta)) } : c));
-  };
-
-  return (
-    <div style={{ padding: "20px 16px 100px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-        <div style={{ fontSize: 22, fontWeight: 900, color: C.text }}>Classes</div>
-        <Btn small onClick={() => setShowAdd(true)}>+ Add Class</Btn>
-      </div>
-
-      {DAYS_ORDER.map(day => {
-        const dayCls = classes.filter(c => c.day === day);
-        if (dayCls.length === 0) return null;
+        <Card><div style={{ color: "#45455A", textAlign: "center", padding: 20, fontSize: 14 }}>
+          {members.length === 0 ? "Koi member nahi hai. + Add karo!" : "Koi member nahi mila."}
+        </div></Card>
+      ) : filtered.map(m => {
+        const st = getMemberStatus(m);
+        const days = daysRemaining(m.paidTill);
+        const overdueD = overdueDays(m.paidTill);
+        const dueAmt = pendingDueAmount(m);
+        const monthsIn = monthsSinceJoin(m.joinDate);
         return (
-          <div key={day} style={{ marginBottom: 20 }}>
-            <div style={{ fontSize: 12, color: C.sub, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10 }}>{day}</div>
-            {dayCls.map(cls => {
-              const pct = cls.enrolled / cls.spots;
-              const isFull = cls.enrolled >= cls.spots;
-              return (
-                <Card key={cls.id} style={{ marginBottom: 10 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <div style={{ width: 10, height: 10, borderRadius: "50%", background: cls.color, flexShrink: 0 }} />
-                        <div style={{ fontWeight: 800, color: C.text }}>{cls.name}</div>
-                      </div>
-                      <div style={{ fontSize: 12, color: C.sub, marginTop: 4 }}>{cls.time} · {cls.trainer}</div>
-                      <div style={{ marginTop: 10, background: C.border, borderRadius: 4, height: 5 }}>
-                        <div style={{
-                          width: `${pct * 100}%`, background: isFull ? C.red : cls.color,
-                          borderRadius: 4, height: 5, transition: "width .3s"
-                        }} />
-                      </div>
-                    </div>
-                    <div style={{ textAlign: "right", marginLeft: 14 }}>
-                      <div style={{ fontWeight: 900, color: isFull ? C.red : C.text, fontSize: 16 }}>{cls.enrolled}<span style={{ color: C.dim, fontWeight: 400 }}>/{cls.spots}</span></div>
-                      <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
-                        <button onClick={() => adjustEnrolled(cls.id, -1)} style={{ width: 28, height: 28, borderRadius: 8, background: C.surface, border: `1px solid ${C.border}`, color: C.sub, cursor: "pointer", fontSize: 16, fontFamily: "inherit" }}>−</button>
-                        <button onClick={() => adjustEnrolled(cls.id, 1)} disabled={isFull} style={{ width: 28, height: 28, borderRadius: 8, background: isFull ? C.surface : C.accentDark, border: `1px solid ${isFull ? C.border : C.accent}`, color: isFull ? C.dim : C.accent, cursor: isFull ? "not-allowed" : "pointer", fontSize: 16, fontFamily: "inherit" }}>+</button>
-                      </div>
-                    </div>
+          <Card key={m.id} style={{ marginBottom: 10 }}>
+            <div onClick={() => setShowDetail(m)} style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 800, color: "#EEEEF5", fontSize: 15 }}>{m.name}</div>
+                <div style={{ fontSize: 12, color: "#7A7A90", marginTop: 3 }}>📞 {m.phone || "—"}</div>
+                <div style={{ fontSize: 12, color: "#7A7A90", marginTop: 2 }}>
+                  📅 Join: {fmtDate(m.joinDate)} · {monthsIn === 0 ? "Naya member" : monthsIn + " " + (monthsIn === 1 ? "mahina" : "mahine") + " se"}
+                </div>
+                {m.status === "active" && overdueD > 0 && (
+                  <div style={{ fontSize: 12, color: "#F75555", marginTop: 3, fontWeight: 700 }}>
+                    ⏱ {overdueD} din se overdue
                   </div>
-                  {isFull && <Pill label="FULL" color={C.red} />}
-                </Card>
-              );
-            })}
-          </div>
+                )}
+                {m.status === "active" && dueAmt > m.amount && (
+                  <div style={{ fontSize: 12, color: "#F7A535", marginTop: 3, fontWeight: 700 }}>
+                    💸 Rs.{dueAmt} baaki ({pendingCycles(m)} mahine ka)
+                  </div>
+                )}
+                <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                  <Pill label={m.plan} color={planColor[m.plan] || "#4F8EF7"} />
+                  <Pill label={st.label} color={st.color} />
+                </div>
+              </div>
+              <div style={{ textAlign: "right", marginLeft: 8 }}>
+                <div style={{ fontWeight: 900, color: "#EEEEF5" }}>Rs.{m.amount}</div>
+                <div style={{ fontSize: 11, color: days >= 0 ? "#35F7A5" : "#F75555", marginTop: 4, fontWeight: 700 }}>
+                  {m.paidTill ? "Till: " + fmtDate(m.paidTill) : "—"}
+                </div>
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 12, paddingTop: 12, borderTop: "1px solid #25252D" }} onClick={e => e.stopPropagation()}>
+              {!m.paid && m.status === "active" && (
+                <Btn small variant="success" style={{ flex: 1 }} onClick={() => markPaid(m.id)}>
+                  ✓ Paid Mark Karo
+                </Btn>
+              )}
+              {m.status === "active" && (
+                <Btn small variant="orange" style={{ flex: 1 }} onClick={() => setShowRenew(m)}>
+                  🔄 Renew
+                </Btn>
+              )}
+            </div>
+          </Card>
         );
       })}
 
+      {/* Add Member Modal */}
       {showAdd && (
-        <Modal title="Add New Class" onClose={() => setShowAdd(false)}>
-          <Input label="CLASS NAME" placeholder="e.g. Power Yoga" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
-          <Input label="TRAINER" placeholder="e.g. Coach Sam" value={form.trainer} onChange={e => setForm(f => ({ ...f, trainer: e.target.value }))} />
-          <Select label="DAY" value={form.day} onChange={e => setForm(f => ({ ...f, day: e.target.value }))}>
-            {DAYS_ORDER.map(d => <option key={d}>{d}</option>)}
+        <Modal title="Naya Member Add Karo" onClose={() => setShowAdd(false)}>
+          <Input label="FULL NAME *" placeholder="e.g. Rahul Sharma" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
+          <Input label="PHONE NUMBER" placeholder="98XXXXXXXX" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} />
+          <Input label="JOIN DATE" type="date" value={form.joinDate} onChange={e => setForm(f => ({ ...f, joinDate: e.target.value }))} />
+          <Select label="MEMBERSHIP PLAN" value={form.plan} onChange={e => setForm(f => ({ ...f, plan: e.target.value }))}>
+            {PLANS.map(p => <option key={p.name} value={p.name}>{p.name} — Rs.{p.price}</option>)}
           </Select>
-          <Input label="TIME" placeholder="e.g. 7:00 AM" value={form.time} onChange={e => setForm(f => ({ ...f, time: e.target.value }))} />
-          <Input label="TOTAL SPOTS" type="number" value={form.spots} onChange={e => setForm(f => ({ ...f, spots: e.target.value }))} />
-          <Btn onClick={addClass} style={{ width: "100%" }}>Add Class</Btn>
+          {form.joinDate && (
+            <div style={{ background: "#131316", borderRadius: 10, padding: "10px 14px", marginBottom: 14, fontSize: 13, color: "#7A7A90" }}>
+              📅 Paid Till: <span style={{ color: "#C8F135", fontWeight: 800 }}>
+                {fmtDate(addMonths(form.joinDate, PLANS.find(p => p.name === form.plan)?.duration || 1))}
+              </span>
+              <div style={{ fontSize: 11, color: "#35F7A5", marginTop: 6, fontWeight: 700 }}>
+                ✓ Payment received maana jayega — member "Paid" status mein add hoga
+              </div>
+            </div>
+          )}
+          <Btn onClick={addMember} style={{ width: "100%" }} disabled={!form.name}>✓ Add Member — Rs.{PLANS.find(p => p.name === form.plan)?.price} Paid</Btn>
         </Modal>
       )}
+
+      {/* Member Detail Modal */}
+      {showDetail && (
+        <Modal title="Member Details" onClose={() => setShowDetail(null)}>
+          {(() => {
+            const m = members.find(x => x.id === showDetail.id) || showDetail;
+            const st = getMemberStatus(m);
+            const days = daysRemaining(m.paidTill);
+            const plan = PLANS.find(p => p.name === m.plan);
+            return (
+              <>
+                {/* Header */}
+                <div style={{ background: "#131316", borderRadius: 12, padding: 16, marginBottom: 16 }}>
+                  <div style={{ fontSize: 20, fontWeight: 900, color: "#EEEEF5", marginBottom: 4 }}>{m.name}</div>
+                  <div style={{ fontSize: 13, color: "#7A7A90" }}>📞 {m.phone || "—"}</div>
+                  <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
+                    <Pill label={m.plan} color={planColor[m.plan] || "#4F8EF7"} />
+                    <Pill label={st.label} color={st.color} />
+                    <Pill label={monthsSinceJoin(m.joinDate) === 0 ? "Naya member" : monthsSinceJoin(m.joinDate) + " mahine se member"} color="#4F8EF7" />
+                  </div>
+                </div>
+
+                {/* Timeline */}
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontSize: 12, color: "#7A7A90", fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 12 }}>Payment Details</div>
+                  
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 12 }}>
+                    <div style={{ background: "#131316", borderRadius: 10, padding: 12 }}>
+                      <div style={{ fontSize: 11, color: "#45455A", fontWeight: 700 }}>JOIN DATE</div>
+                      <div style={{ fontSize: 13, color: "#EEEEF5", fontWeight: 800, marginTop: 4 }}>{fmtDate(m.joinDate)}</div>
+                    </div>
+                    <div style={{ background: "#131316", borderRadius: 10, padding: 12 }}>
+                      <div style={{ fontSize: 11, color: "#45455A", fontWeight: 700 }}>PLAN AMOUNT</div>
+                      <div style={{ fontSize: 13, color: "#C8F135", fontWeight: 800, marginTop: 4 }}>Rs.{m.amount}</div>
+                    </div>
+                    <div style={{ background: "#131316", borderRadius: 10, padding: 12 }}>
+                      <div style={{ fontSize: 11, color: "#45455A", fontWeight: 700 }}>PAID TILL</div>
+                      <div style={{ fontSize: 13, color: m.paid ? "#35F7A5" : "#F75555", fontWeight: 800, marginTop: 4 }}>{fmtDate(m.paidTill)}</div>
+                    </div>
+                    <div style={{ background: "#131316", borderRadius: 10, padding: 12 }}>
+                      <div style={{ fontSize: 11, color: "#45455A", fontWeight: 700 }}>{days < 0 ? "OVERDUE" : "BACHA TIME"}</div>
+                      <div style={{ fontSize: 13, color: days > 7 ? "#35F7A5" : days >= 0 ? "#F7A535" : "#F75555", fontWeight: 800, marginTop: 4 }}>
+                        {days > 0 ? days + " din" : days === 0 ? "Aaj last" : overdueDays(m.paidTill) + " din se"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Pending dues alert - jab 1 se zyada cycle baaki ho */}
+                  {m.status === "active" && pendingDueAmount(m) > m.amount && (
+                    <div style={{ background: "#3A1010", border: "1px solid #F7555533", borderRadius: 10, padding: 12, marginBottom: 12 }}>
+                      <div style={{ fontSize: 11, color: "#F75555", fontWeight: 800, letterSpacing: 0.5 }}>💸 TOTAL DUES BAAKI</div>
+                      <div style={{ fontSize: 18, color: "#F75555", fontWeight: 900, marginTop: 4 }}>
+                        Rs.{pendingDueAmount(m)} <span style={{ fontSize: 12, fontWeight: 700 }}>({pendingCycles(m)} mahine ka)</span>
+                      </div>
+                      <div style={{ fontSize: 11, color: "#7A7A90", marginTop: 4 }}>
+                        Join ke baad se {pendingCycles(m)} cycle ka payment baaki hai
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Payment status bar */}
+                  {m.paidTill && m.joinDate && (
+                    <div style={{ marginBottom: 12 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "#45455A", marginBottom: 6 }}>
+                        <span>{fmtDate(m.joinDate)}</span>
+                        <span>{fmtDate(m.paidTill)}</span>
+                      </div>
+                      <div style={{ background: "#25252D", borderRadius: 6, height: 8 }}>
+                        <div style={{
+                          width: Math.max(0, Math.min(100, (1 - days / (plan?.duration * 30 || 30)) * 100)) + "%",
+                          background: days > 7 ? "#35F7A5" : days >= 0 ? "#F7A535" : "#F75555",
+                          borderRadius: 6, height: 8, transition: "width .4s"
+                        }} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Payment History */}
+                {m.paymentHistory && m.paymentHistory.length > 0 && (
+                  <div style={{ marginBottom: 16 }}>
+                    <div style={{ fontSize: 12, color: "#7A7A90", fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10 }}>Payment History</div>
+                    {m.paymentHistory.map((h, i) => (
+                      <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", borderBottom: "1px solid #25252D" }}>
+                        <div>
+                          <div style={{ fontSize: 13, color: "#EEEEF5", fontWeight: 700 }}>{h.plan}</div>
+                          <div style={{ fontSize: 11, color: "#45455A", marginTop: 2 }}>Paid on: {fmtDate(h.date)}</div>
+                          <div style={{ fontSize: 11, color: "#7A7A90" }}>Valid till: {fmtDate(h.paidTill)}</div>
+                          {h.note && <div style={{ fontSize: 11, color: "#F7A535", marginTop: 2 }}>⚠ {h.note}</div>}
+                        </div>
+                        <div style={{ fontWeight: 900, color: "#35F7A5" }}>Rs.{h.amount}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Actions */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  {!m.paid && m.status === "active" && (
+                    <Btn variant="success" style={{ width: "100%" }} onClick={() => { markPaid(m.id); setShowDetail({ ...m, paid: true }); }}>
+                      ✓ Is Mahine Paid Mark Karo — Rs.{m.amount}
+                    </Btn>
+                  )}
+                  {m.status === "active" && (
+                    <Btn variant="orange" style={{ width: "100%" }} onClick={() => { setShowDetail(null); setShowRenew(m); }}>
+                      🔄 Renew Karo
+                    </Btn>
+                  )}
+                  <div style={{ display: "flex", gap: 10 }}>
+                    <Btn small variant={m.status === "active" ? "danger" : "blue"} style={{ flex: 1 }} onClick={() => { toggleStatus(m.id); setShowDetail(null); }}>
+                      {m.status === "active" ? "Deactivate" : "Reactivate"}
+                    </Btn>
+                    <Btn small variant="danger" style={{ flex: 1 }} onClick={() => { setShowDetail(null); setShowDeleteConfirm(m.id); }}>
+                      🗑 Remove
+                    </Btn>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+        </Modal>
+      )}
+
+      {showDeleteConfirm && (
+        <Modal title="Member Remove Karo?" onClose={() => setShowDeleteConfirm(null)}>
+          <div style={{ color: "#7A7A90", fontSize: 14, marginBottom: 20 }}>
+            Kya aap sure hain? Ye member permanently delete ho jayega.
+          </div>
+          <div style={{ display: "flex", gap: 10 }}>
+            <Btn variant="ghost" style={{ flex: 1 }} onClick={() => setShowDeleteConfirm(null)}>Cancel</Btn>
+            <Btn variant="danger" style={{ flex: 1 }} onClick={() => removeMember(showDeleteConfirm)}>Remove</Btn>
+          </div>
+        </Modal>
+      )}
+
+      {/* Renew Modal — plan select karke renew karo */}
+      {showRenew && (() => {
+        const m = members.find(x => x.id === showRenew.id) || showRenew;
+        const oDays = overdueDays(m.paidTill);
+        const cycles = pendingCycles(m);
+        const dueAmt = pendingDueAmount(m);
+        return (
+          <Modal title={"Renew — " + m.name} onClose={() => setShowRenew(null)}>
+            {(oDays > 0 || dueAmt > m.amount) && (
+              <div style={{ background: "#3A1010", border: "1px solid #F7555533", borderRadius: 10, padding: 12, marginBottom: 16 }}>
+                {oDays > 0 && (
+                  <div style={{ fontSize: 13, color: "#F75555", fontWeight: 700 }}>⏱ {oDays} din se overdue hai</div>
+                )}
+                {dueAmt > m.amount && (
+                  <div style={{ fontSize: 13, color: "#F75555", fontWeight: 700, marginTop: oDays > 0 ? 4 : 0 }}>
+                    💸 Total dues: Rs.{dueAmt} ({cycles} mahine ka baaki)
+                  </div>
+                )}
+                <div style={{ fontSize: 11, color: "#7A7A90", marginTop: 6 }}>
+                  Renew karte hi ye dues settle ho jayenge aur naya cycle shuru hoga.
+                </div>
+              </div>
+            )}
+            <div style={{ fontSize: 12, color: "#7A7A90", fontWeight: 700, marginBottom: 10, letterSpacing: 0.5 }}>PLAN CHOOSE KARO</div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 18 }}>
+              {PLANS.map(p => {
+                const base = m.paidTill || today();
+                const resultPaidTill = addMonths(base, p.duration);
+                const netDays = daysRemaining(resultPaidTill);
+                return (
+                  <Card
+                    key={p.name}
+                    onClick={() => { renewMember(m.id, p.name); setShowRenew(null); }}
+                    style={{ borderColor: p.color + "44" }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div>
+                        <div style={{ fontWeight: 800, color: p.color }}>{p.name}</div>
+                        <div style={{ fontSize: 11, color: "#7A7A90", marginTop: 2 }}>{p.duration} {p.duration === 1 ? "mahina" : "mahine"}</div>
+                      </div>
+                      <div style={{ fontWeight: 900, color: "#EEEEF5" }}>Rs.{p.price}</div>
+                    </div>
+                    {oDays > 0 && (
+                      <div style={{ fontSize: 11, color: "#45455A", marginTop: 8, paddingTop: 8, borderTop: "1px solid #25252D" }}>
+                        Naya valid till: <span style={{ color: "#7A7A90", fontWeight: 700 }}>{fmtDate(resultPaidTill)}</span>
+                        {" · "}
+                        {netDays > 0
+                          ? <span style={{ color: "#35F7A5", fontWeight: 700 }}>{netDays} din aage se milenge</span>
+                          : <span style={{ color: "#F7A535", fontWeight: 700 }}>sirf dues hi cover hoga</span>}
+                      </div>
+                    )}
+                  </Card>
+                );
+              })}
+            </div>
+            <Btn variant="ghost" style={{ width: "100%" }} onClick={() => setShowRenew(null)}>Cancel</Btn>
+          </Modal>
+        );
+      })()}
     </div>
   );
 }
 
 // ── Billing ───────────────────────────────────────────────────────────────────
 function Billing({ members, setMembers }) {
-  const paid = members.filter(m => m.paid && m.amount > 0);
-  const overdue = members.filter(m => !m.paid && m.status !== "inactive");
-  const totalCollected = paid.reduce((a, m) => a + m.amount, 0);
-  const totalPending = overdue.reduce((a, m) => a + m.amount, 0);
+  const [showRenew, setShowRenew] = useState(null);
+  // Overdue = paidTill nikal gayi ho (chahe paid flag true ho ya false) — direct check
+  const isOverdue = (m) => m.status === "active" && m.paidTill && new Date(m.paidTill) < new Date(today());
+  const paid = members.filter(m => m.status === "active" && !isOverdue(m) && m.paid);
+  const overdue = members.filter(m => isOverdue(m));
+  // Total collected = saari payment history ka sum (jo kabhi bhi collect hui ho)
+  const totalCollected = members.reduce((sum, m) => {
+    const history = m.paymentHistory || [];
+    return sum + history.reduce((s, h) => s + (h.amount || 0), 0);
+  }, 0);
+  const totalPending = overdue.reduce((a, m) => a + pendingDueAmount(m), 0);
 
-  const planRevenue = PLANS.map(p => ({
-    ...p,
-    count: members.filter(m => m.plan === p.name && m.status === "active").length,
-    revenue: members.filter(m => m.plan === p.name && m.paid).reduce((a, m) => a + m.amount, 0),
-  }));
+  const markPaid = (id) => {
+    setMembers(ms => ms.map(m => {
+      if (m.id !== id) return m;
+      const plan = PLANS.find(p => p.name === m.plan);
+      const base = m.paidTill || today();
+      const newPaidTill = addMonths(base, plan.duration);
+      return {
+        ...m, paid: true, paidTill: newPaidTill,
+        paymentHistory: [...(m.paymentHistory || []), {
+          date: today(), amount: m.amount, plan: m.plan, paidTill: newPaidTill,
+        }]
+      };
+    }));
+  };
 
-  const markPaid = (id) => setMembers(ms => ms.map(m => m.id === id ? { ...m, paid: true } : m));
-
-  const maxRev = Math.max(...planRevenue.map(p => p.revenue), 1);
+  // Renew = payment receive ho gaya, naya plan choose karke naya cycle shuru karo
+  // Naya paidTill hamesha purani paidTill se aage calculate hota hai (chahe wo past mein ho) —
+  // isse agar dues baaki hain to naye plan ke din usmein "kat" jaate hain, free extra din nahi milte
+  const renewMember = (id, newPlanName) => {
+    setMembers(ms => ms.map(m => {
+      if (m.id !== id) return m;
+      const plan = PLANS.find(p => p.name === (newPlanName || m.plan));
+      const base = m.paidTill || today();
+      const nextPaidTill = addMonths(base, plan.duration);
+      const wasOverdueDays = overdueDays(m.paidTill);
+      return {
+        ...m,
+        plan: plan.name,
+        amount: plan.price,
+        paid: true,
+        paidTill: nextPaidTill,
+        paymentHistory: [...(m.paymentHistory || []), {
+          date: today(),
+          amount: plan.price,
+          plan: plan.name,
+          paidTill: nextPaidTill,
+          note: wasOverdueDays > 0 ? wasOverdueDays + " din ka dues is plan se clear hua" : undefined,
+        }],
+      };
+    }));
+  };
 
   return (
     <div style={{ padding: "20px 16px 100px" }}>
-      <div style={{ fontSize: 22, fontWeight: 900, color: C.text, marginBottom: 20 }}>Billing & Revenue</div>
+      <div style={{ fontSize: 22, fontWeight: 900, color: "#EEEEF5", marginBottom: 20 }}>Billing</div>
 
-      {/* Summary */}
-      <div style={{ display: "flex", gap: 10, marginBottom: 16 }}>
+      <div style={{ display: "flex", gap: 10, marginBottom: 20 }}>
         <Card style={{ flex: 1, textAlign: "center" }}>
-          <div style={{ fontSize: 11, color: C.sub, fontWeight: 800, letterSpacing: 0.8, textTransform: "uppercase" }}>Collected</div>
-          <div style={{ fontSize: 28, fontWeight: 900, color: C.green, marginTop: 6 }}>${totalCollected}</div>
-          <div style={{ fontSize: 11, color: C.dim }}>{paid.length} members</div>
+          <div style={{ fontSize: 11, color: "#7A7A90", fontWeight: 800, textTransform: "uppercase" }}>Collected</div>
+          <div style={{ fontSize: 26, fontWeight: 900, color: "#35F7A5", marginTop: 6 }}>Rs.{totalCollected}</div>
+          <div style={{ fontSize: 11, color: "#45455A" }}>{paid.length} members</div>
         </Card>
         <Card style={{ flex: 1, textAlign: "center" }}>
-          <div style={{ fontSize: 11, color: C.sub, fontWeight: 800, letterSpacing: 0.8, textTransform: "uppercase" }}>Pending</div>
-          <div style={{ fontSize: 28, fontWeight: 900, color: totalPending > 0 ? C.red : C.dim, marginTop: 6 }}>${totalPending}</div>
-          <div style={{ fontSize: 11, color: C.dim }}>{overdue.length} overdue</div>
+          <div style={{ fontSize: 11, color: "#7A7A90", fontWeight: 800, textTransform: "uppercase" }}>Pending</div>
+          <div style={{ fontSize: 26, fontWeight: 900, color: totalPending > 0 ? "#F75555" : "#45455A", marginTop: 6 }}>Rs.{totalPending}</div>
+          <div style={{ fontSize: 11, color: "#45455A" }}>{overdue.length} baaki</div>
         </Card>
       </div>
 
-      {/* Plan breakdown */}
-      <Card style={{ marginBottom: 20 }}>
-        <div style={{ fontSize: 12, color: C.sub, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 14 }}>Revenue by Plan</div>
-        {planRevenue.map(p => (
-          <div key={p.name} style={{ marginBottom: 14 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-              <div style={{ fontSize: 14, fontWeight: 700, color: C.text }}>{p.name}</div>
-              <div style={{ fontSize: 14, fontWeight: 900, color: p.color }}>${p.revenue}</div>
-            </div>
-            <div style={{ background: C.border, borderRadius: 4, height: 6 }}>
-              <div style={{
-                width: `${(p.revenue / maxRev) * 100}%`, background: p.color,
-                borderRadius: 4, height: 6, transition: "width .4s"
-              }} />
-            </div>
-            <div style={{ fontSize: 11, color: C.dim, marginTop: 4 }}>{p.count} active members · ${p.price}/mo each</div>
-          </div>
-        ))}
-      </Card>
-
-      {/* Overdue list */}
       {overdue.length > 0 && (
         <>
-          <div style={{ fontSize: 12, color: C.red, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10 }}>Overdue Payments</div>
-          {overdue.map(m => (
-            <Card key={m.id} style={{ marginBottom: 10, borderColor: C.red + "44" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <div>
-                  <div style={{ fontWeight: 800, color: C.text }}>{m.name}</div>
-                  <div style={{ fontSize: 12, color: C.sub, marginTop: 2 }}>{m.plan} · Due {m.nextBill}</div>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <div style={{ fontWeight: 900, color: C.red }}>${m.amount}</div>
-                  <Btn small variant="success" onClick={() => markPaid(m.id)}>Paid ✓</Btn>
-                </div>
-              </div>
-            </Card>
-          ))}
-        </>
-      )}
-
-      {/* Paid list */}
-      <div style={{ fontSize: 12, color: C.sub, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10, marginTop: 8 }}>Paid This Month</div>
-      {paid.map(m => (
-        <Card key={m.id} style={{ marginBottom: 8 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <div>
-              <div style={{ fontWeight: 700, color: C.text }}>{m.name}</div>
-              <div style={{ fontSize: 12, color: C.sub }}>{m.plan}</div>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <div style={{ fontWeight: 900, color: C.green }}>${m.amount}</div>
-              <Pill label="PAID" color={C.green} />
-            </div>
-          </div>
-        </Card>
-      ))}
-    </div>
-  );
-}
-
-// ── Holiday Notifications ─────────────────────────────────────────────────────
-const SEED_HOLIDAYS = [
-  { id: 1, date: "2026-08-15", title: "Independence Day", message: "🇮🇳 Gym will be CLOSED on 15th August for Independence Day. Happy Independence Day to all our members!", sent: true },
-  { id: 2, date: "2026-10-02", title: "Gandhi Jayanti", message: "🙏 Gym will be CLOSED on 2nd October for Gandhi Jayanti. We will reopen on 3rd October.", sent: false },
-];
-
-function Holidays({ holidays, setHolidays }) {
-  const [showAdd, setShowAdd] = useState(false);
-  const [preview, setPreview] = useState(null);
-  const [form, setForm] = useState({ date: "", title: "", message: "" });
-  const [toast, setToast] = useState(null);
-
-  const showToast = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3000);
-  };
-
-  const addHoliday = () => {
-    if (!form.date || !form.title) return;
-    setHolidays(h => [...h, {
-      id: Date.now(), date: form.date, title: form.title,
-      message: form.message || `🔒 Gym will be CLOSED on ${new Date(form.date).toLocaleDateString("en-US", { day: "numeric", month: "long" })} for ${form.title}. See you soon!`,
-      sent: false
-    }]);
-    setForm({ date: "", title: "", message: "" });
-    setShowAdd(false);
-  };
-
-  const sendNotification = (id) => {
-    setHolidays(h => h.map(x => x.id === id ? { ...x, sent: true } : x));
-    showToast("✅ Notification sent to all active members!");
-  };
-
-  const deleteHoliday = (id) => {
-    setHolidays(h => h.filter(x => x.id !== id));
-  };
-
-  const upcoming = holidays.filter(h => new Date(h.date) >= new Date()).sort((a, b) => new Date(a.date) - new Date(b.date));
-  const past = holidays.filter(h => new Date(h.date) < new Date()).sort((a, b) => new Date(b.date) - new Date(a.date));
-
-  const fmtDate = (d) => new Date(d).toLocaleDateString("en-US", { weekday: "short", day: "numeric", month: "long", year: "numeric" });
-
-  return (
-    <div style={{ padding: "20px 16px 100px" }}>
-      {/* Toast */}
-      {toast && (
-        <div style={{
-          position: "fixed", top: 70, left: "50%", transform: "translateX(-50%)",
-          background: C.greenDark, border: `1px solid ${C.green}`, color: C.green,
-          borderRadius: 12, padding: "12px 20px", fontWeight: 800, fontSize: 14,
-          zIndex: 300, whiteSpace: "nowrap", boxShadow: "0 4px 20px #000A"
-        }}>{toast}</div>
-      )}
-
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-        <div>
-          <div style={{ fontSize: 22, fontWeight: 900, color: C.text }}>Holiday Alerts</div>
-          <div style={{ fontSize: 13, color: C.sub, marginTop: 2 }}>Notify members when gym is closed</div>
-        </div>
-        <Btn small onClick={() => setShowAdd(true)}>+ Add Holiday</Btn>
-      </div>
-
-      {/* How it works banner */}
-      <Card style={{ marginBottom: 20, marginTop: 16, background: C.accentDark, borderColor: C.accent + "44" }}>
-        <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
-          <div style={{ fontSize: 28 }}>🔔</div>
-          <div>
-            <div style={{ fontWeight: 800, color: C.accent, fontSize: 14 }}>How it works</div>
-            <div style={{ fontSize: 12, color: C.sub, marginTop: 4, lineHeight: 1.6 }}>
-              Schedule a holiday → write a message → tap <b style={{ color: C.text }}>Send Notification</b> to alert all active members about gym closure.
-            </div>
-          </div>
-        </div>
-      </Card>
-
-      {/* Upcoming */}
-      {upcoming.length > 0 && (
-        <>
-          <div style={{ fontSize: 12, color: C.accent, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 12 }}>Upcoming Holidays</div>
-          {upcoming.map(h => (
-            <Card key={h.id} style={{ marginBottom: 12, borderColor: h.sent ? C.green + "44" : C.orange + "44" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 10 }}>
-                <div style={{ flex: 1 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <div style={{ fontWeight: 900, color: C.text, fontSize: 16 }}>{h.title}</div>
-                    {h.sent
-                      ? <Pill label="SENT ✓" color={C.green} />
-                      : <Pill label="PENDING" color={C.orange} />}
+          <div style={{ fontSize: 12, color: "#F75555", fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10 }}>⚠️ Baaki Payment</div>
+          {overdue.map(m => {
+            const oDays = overdueDays(m.paidTill);
+            const dueAmt = pendingDueAmount(m);
+            const cycles = pendingCycles(m);
+            return (
+              <Card key={m.id} style={{ marginBottom: 10, borderColor: "#F7555544" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    <div style={{ fontWeight: 800, color: "#EEEEF5" }}>{m.name}</div>
+                    <div style={{ fontSize: 12, color: "#7A7A90", marginTop: 2 }}>{m.plan} · Till: {fmtDate(m.paidTill)}</div>
+                    {m.phone && <div style={{ fontSize: 12, color: "#7A7A90" }}>📞 {m.phone}</div>}
+                    {oDays > 0 && (
+                      <div style={{ fontSize: 12, color: "#F75555", marginTop: 3, fontWeight: 700 }}>⏱ {oDays} din se overdue</div>
+                    )}
                   </div>
-                  <div style={{ fontSize: 12, color: C.sub, marginTop: 4 }}>📅 {fmtDate(h.date)}</div>
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
+                    <div style={{ fontWeight: 900, color: "#F75555" }}>
+                      Rs.{dueAmt > m.amount ? dueAmt : m.amount}
+                      {cycles > 1 && <span style={{ fontSize: 10, fontWeight: 700, marginLeft: 4 }}>({cycles} mahine)</span>}
+                    </div>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <Btn small variant="success" onClick={() => markPaid(m.id)}>✓ Paid</Btn>
+                      <Btn small variant="orange" onClick={() => setShowRenew(m)}>🔄 Renew</Btn>
+                    </div>
+                  </div>
                 </div>
-              </div>
-
-              {/* Message preview */}
-              <div style={{
-                background: C.surface, borderRadius: 10, padding: "10px 12px",
-                fontSize: 13, color: C.sub, lineHeight: 1.6, marginBottom: 12,
-                borderLeft: `3px solid ${h.sent ? C.green : C.orange}`
-              }}>
-                {h.message}
-              </div>
-
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                {!h.sent && (
-                  <Btn small variant="primary" onClick={() => sendNotification(h.id)}>
-                    🔔 Send Notification
-                  </Btn>
-                )}
-                <Btn small variant="ghost" onClick={() => setPreview(h)}>Preview</Btn>
-                <Btn small variant="danger" onClick={() => deleteHoliday(h.id)}>Delete</Btn>
-              </div>
-            </Card>
-          ))}
+              </Card>
+            );
+          })}
         </>
       )}
 
-      {upcoming.length === 0 && (
-        <Card style={{ marginBottom: 16, textAlign: "center" }}>
-          <div style={{ fontSize: 32, marginBottom: 8 }}>🎉</div>
-          <div style={{ color: C.sub, fontSize: 14 }}>No upcoming holidays scheduled.</div>
-          <div style={{ color: C.dim, fontSize: 12, marginTop: 4 }}>Add one to notify your members in advance.</div>
-        </Card>
-      )}
-
-      {/* Past holidays */}
-      {past.length > 0 && (
+      {paid.length > 0 && (
         <>
-          <div style={{ fontSize: 12, color: C.dim, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10, marginTop: 8 }}>Past Holidays</div>
-          {past.map(h => (
-            <Card key={h.id} style={{ marginBottom: 10, opacity: 0.6 }}>
+          <div style={{ fontSize: 12, color: "#7A7A90", fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10, marginTop: 16 }}>✅ Paid</div>
+          {paid.map(m => (
+            <Card key={m.id} style={{ marginBottom: 8 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div>
-                  <div style={{ fontWeight: 700, color: C.text }}>{h.title}</div>
-                  <div style={{ fontSize: 12, color: C.dim }}>{fmtDate(h.date)}</div>
+                  <div style={{ fontWeight: 700, color: "#EEEEF5" }}>{m.name}</div>
+                  <div style={{ fontSize: 12, color: "#7A7A90" }}>{m.plan} · Till: {fmtDate(m.paidTill)}</div>
+                  <div style={{ fontSize: 11, color: "#45455A", marginTop: 2 }}>
+                    {daysRemaining(m.paidTill)} din bache · {monthsSinceJoin(m.joinDate)} mahine se member
+                  </div>
                 </div>
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  {h.sent ? <Pill label="SENT" color={C.green} /> : <Pill label="NOT SENT" color={C.dim} />}
-                  <button onClick={() => deleteHoliday(h.id)} style={{ background: "none", border: "none", color: C.dim, cursor: "pointer", fontSize: 16 }}>×</button>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div style={{ fontWeight: 900, color: "#35F7A5" }}>Rs.{m.amount}</div>
+                  <Pill label="PAID" color="#35F7A5" />
+                  <Btn small variant="orange" onClick={() => setShowRenew(m)}>🔄 Renew</Btn>
                 </div>
               </div>
             </Card>
@@ -659,243 +950,69 @@ function Holidays({ holidays, setHolidays }) {
         </>
       )}
 
-      {/* Add modal */}
-      {showAdd && (
-        <Modal title="Schedule Holiday" onClose={() => setShowAdd(false)}>
-          <Input
-            label="HOLIDAY DATE"
-            type="date"
-            value={form.date}
-            onChange={e => setForm(f => ({ ...f, date: e.target.value }))}
-          />
-          <Input
-            label="HOLIDAY NAME"
-            placeholder="e.g. Diwali, New Year, Holi…"
-            value={form.title}
-            onChange={e => setForm(f => ({ ...f, title: e.target.value }))}
-          />
-          <div style={{ marginBottom: 14 }}>
-            <div style={{ fontSize: 12, color: C.sub, fontWeight: 700, marginBottom: 6, letterSpacing: 0.5 }}>NOTIFICATION MESSAGE</div>
-            <textarea
-              value={form.message}
-              onChange={e => setForm(f => ({ ...f, message: e.target.value }))}
-              placeholder={`e.g. 🔒 Gym closed on ${form.date ? new Date(form.date).toLocaleDateString("en-US", { day: "numeric", month: "long" }) : "this date"} for ${form.title || "the holiday"}. See you soon!`}
-              rows={4}
-              style={{
-                width: "100%", boxSizing: "border-box", background: C.surface,
-                border: `1px solid ${C.border}`, borderRadius: 10, color: C.text,
-                padding: "11px 14px", fontSize: 13, fontFamily: "inherit", resize: "vertical", lineHeight: 1.6
-              }}
-            />
-            <div style={{ fontSize: 11, color: C.dim, marginTop: 4 }}>Leave blank to auto-generate message.</div>
-          </div>
-          <Btn onClick={addHoliday} style={{ width: "100%" }}>Schedule Holiday</Btn>
-        </Modal>
+      {members.length === 0 && (
+        <Card><div style={{ color: "#45455A", textAlign: "center", padding: 20 }}>Koi member nahi hai abhi.</div></Card>
       )}
 
-      {/* Preview modal — what members will see */}
-      {preview && (
-        <Modal title="Member Notification Preview" onClose={() => setPreview(null)}>
-          <div style={{ background: C.surface, borderRadius: 14, padding: 16, marginBottom: 16 }}>
-            <div style={{ fontSize: 11, color: C.dim, fontWeight: 700, marginBottom: 10, letterSpacing: 0.5 }}>PREVIEW — What members will receive</div>
-            <div style={{
-              background: C.card, borderRadius: 12, padding: "14px 16px",
-              border: `1px solid ${C.border}`
-            }}>
-              <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                <div style={{ fontSize: 28 }}>🏋️</div>
-                <div>
-                  <div style={{ fontWeight: 900, color: C.text, fontSize: 14 }}>GymOS · Holiday Notice</div>
-                  <div style={{ fontSize: 12, color: C.sub, marginTop: 2 }}>📅 {fmtDate(preview.date)}</div>
-                  <div style={{ fontSize: 13, color: C.sub, marginTop: 10, lineHeight: 1.7 }}>{preview.message}</div>
+      {/* Renew Modal — plan select karke renew karo */}
+      {showRenew && (() => {
+        const m = members.find(x => x.id === showRenew.id) || showRenew;
+        const oDays = overdueDays(m.paidTill);
+        const cycles = pendingCycles(m);
+        const dueAmt = pendingDueAmount(m);
+        return (
+          <Modal title={"Renew — " + m.name} onClose={() => setShowRenew(null)}>
+            {(oDays > 0 || dueAmt > m.amount) && (
+              <div style={{ background: "#3A1010", border: "1px solid #F7555533", borderRadius: 10, padding: 12, marginBottom: 16 }}>
+                {oDays > 0 && (
+                  <div style={{ fontSize: 13, color: "#F75555", fontWeight: 700 }}>⏱ {oDays} din se overdue hai</div>
+                )}
+                {dueAmt > m.amount && (
+                  <div style={{ fontSize: 13, color: "#F75555", fontWeight: 700, marginTop: oDays > 0 ? 4 : 0 }}>
+                    💸 Total dues: Rs.{dueAmt} ({cycles} mahine ka baaki)
+                  </div>
+                )}
+                <div style={{ fontSize: 11, color: "#7A7A90", marginTop: 6 }}>
+                  Renew karte hi ye dues settle ho jayenge aur naya cycle shuru hoga.
                 </div>
               </div>
+            )}
+            <div style={{ fontSize: 12, color: "#7A7A90", fontWeight: 700, marginBottom: 10, letterSpacing: 0.5 }}>PLAN CHOOSE KARO</div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 18 }}>
+              {PLANS.map(p => {
+                const base = m.paidTill || today();
+                const resultPaidTill = addMonths(base, p.duration);
+                const netDays = daysRemaining(resultPaidTill);
+                return (
+                  <Card
+                    key={p.name}
+                    onClick={() => { renewMember(m.id, p.name); setShowRenew(null); }}
+                    style={{ borderColor: p.color + "44" }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div>
+                        <div style={{ fontWeight: 800, color: p.color }}>{p.name}</div>
+                        <div style={{ fontSize: 11, color: "#7A7A90", marginTop: 2 }}>{p.duration} {p.duration === 1 ? "mahina" : "mahine"}</div>
+                      </div>
+                      <div style={{ fontWeight: 900, color: "#EEEEF5" }}>Rs.{p.price}</div>
+                    </div>
+                    {oDays > 0 && (
+                      <div style={{ fontSize: 11, color: "#45455A", marginTop: 8, paddingTop: 8, borderTop: "1px solid #25252D" }}>
+                        Naya valid till: <span style={{ color: "#7A7A90", fontWeight: 700 }}>{fmtDate(resultPaidTill)}</span>
+                        {" · "}
+                        {netDays > 0
+                          ? <span style={{ color: "#35F7A5", fontWeight: 700 }}>{netDays} din aage se milenge</span>
+                          : <span style={{ color: "#F7A535", fontWeight: 700 }}>sirf dues hi cover hoga</span>}
+                      </div>
+                    )}
+                  </Card>
+                );
+              })}
             </div>
-          </div>
-          {!preview.sent && (
-            <Btn onClick={() => { sendNotification(preview.id); setPreview(null); }} style={{ width: "100%" }}>
-              🔔 Send to All Members Now
-            </Btn>
-          )}
-          {preview.sent && (
-            <div style={{ textAlign: "center", color: C.green, fontWeight: 800, padding: 8 }}>✅ Already sent to all members</div>
-          )}
-        </Modal>
-      )}
-    </div>
-  );
-}
-
-// ── Broadcast ─────────────────────────────────────────────────────────────────
-const MSG_TEMPLATES = [
-  { label: "💪 Motivation", text: "Push yourself today! Every rep counts. Your hard work is paying off. Keep going! 🔥" },
-  { label: "⏰ Timing Change", text: "Important update: Gym timings have been updated. Please check the schedule for details." },
-  { label: "🎉 New Class", text: "Exciting news! A new class has been added to our schedule. Book your spot now before it fills up!" },
-  { label: "🏷️ Offer", text: "Special offer for our members! Refer a friend and get 1 month free. Limited time only! 💥" },
-  { label: "🧹 Maintenance", text: "Heads up: Some equipment will be under maintenance. We apologize for any inconvenience." },
-];
-
-function Broadcast({ members }) {
-  const [msg, setMsg] = useState("");
-  const [tag, setTag] = useState("General");
-  const [sentMsgs, setSentMsgs] = useState([
-    { id: 1, text: "Welcome to GymOS! We're happy to have you. Check the schedule and book your first class. 💪", tag: "General", time: "Jun 20, 10:30 AM", readers: 4 },
-    { id: 2, text: "Reminder: Monthly fees are due this week. Pay on time to keep your membership active. Thank you!", tag: "Billing", time: "Jun 18, 9:00 AM", readers: 5 },
-  ]);
-  const [toast, setToast] = useState(null);
-  const [filter, setFilter] = useState("All");
-
-  const TAGS = ["General", "Motivation", "Billing", "Schedule", "Offer", "Urgent"];
-  const TAG_COLORS = { General: C.blue, Motivation: C.orange, Billing: C.red, Schedule: C.accent, Offer: C.green, Urgent: C.red };
-
-  const activeCount = members.filter(m => m.status === "active").length;
-
-  const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 3000); };
-
-  const sendMsg = () => {
-    if (!msg.trim()) return;
-    const now = new Date();
-    const time = now.toLocaleDateString("en-US", { month: "short", day: "numeric" }) + ", " +
-      now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-    setSentMsgs(s => [{ id: Date.now(), text: msg.trim(), tag, time, readers: activeCount }, ...s]);
-    setMsg("");
-    showToast(`✅ Message sent to ${activeCount} active members!`);
-  };
-
-  const filtered = filter === "All" ? sentMsgs : sentMsgs.filter(m => m.tag === filter);
-
-  return (
-    <div style={{ padding: "20px 16px 100px" }}>
-      {/* Toast */}
-      {toast && (
-        <div style={{
-          position: "fixed", top: 70, left: "50%", transform: "translateX(-50%)",
-          background: C.greenDark, border: `1px solid ${C.green}`, color: C.green,
-          borderRadius: 12, padding: "12px 20px", fontWeight: 800, fontSize: 14,
-          zIndex: 300, whiteSpace: "nowrap", boxShadow: "0 4px 20px #000A"
-        }}>{toast}</div>
-      )}
-
-      <div style={{ marginBottom: 20 }}>
-        <div style={{ fontSize: 22, fontWeight: 900, color: C.text }}>Broadcast Message</div>
-        <div style={{ fontSize: 13, color: C.sub, marginTop: 2 }}>Ek message — sab members ko ek saath</div>
-      </div>
-
-      {/* Compose box */}
-      <Card style={{ marginBottom: 20, borderColor: C.blue + "44" }}>
-        {/* Recipient bar */}
-        <div style={{
-          display: "flex", alignItems: "center", gap: 10, marginBottom: 14,
-          background: C.surface, borderRadius: 10, padding: "10px 14px"
-        }}>
-          <div style={{ fontSize: 18 }}>👥</div>
-          <div>
-            <div style={{ fontWeight: 800, color: C.text, fontSize: 13 }}>To: All Active Members</div>
-            <div style={{ fontSize: 11, color: C.sub }}>{activeCount} members will receive this</div>
-          </div>
-          <div style={{ marginLeft: "auto" }}>
-            <Pill label={`${activeCount} recipients`} color={C.blue} />
-          </div>
-        </div>
-
-        {/* Tag selector */}
-        <div style={{ marginBottom: 12 }}>
-          <div style={{ fontSize: 11, color: C.sub, fontWeight: 700, letterSpacing: 0.5, marginBottom: 8 }}>CATEGORY</div>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            {TAGS.map(t => (
-              <button key={t} onClick={() => setTag(t)} style={{
-                padding: "5px 12px", borderRadius: 20, border: "none",
-                background: tag === t ? TAG_COLORS[t] + "33" : C.surface,
-                color: tag === t ? TAG_COLORS[t] : C.sub,
-                fontWeight: 800, fontSize: 11, cursor: "pointer", fontFamily: "inherit",
-                border: `1px solid ${tag === t ? TAG_COLORS[t] + "66" : C.border}`
-              }}>{t}</button>
-            ))}
-          </div>
-        </div>
-
-        {/* Message input */}
-        <div style={{ marginBottom: 12 }}>
-          <div style={{ fontSize: 11, color: C.sub, fontWeight: 700, letterSpacing: 0.5, marginBottom: 8 }}>MESSAGE</div>
-          <textarea
-            value={msg}
-            onChange={e => setMsg(e.target.value)}
-            placeholder="Yahan apna message likhein jo sab members ko dikhega…"
-            rows={4}
-            style={{
-              width: "100%", boxSizing: "border-box", background: C.surface,
-              border: `1px solid ${msg ? C.blue + "88" : C.border}`, borderRadius: 10,
-              color: C.text, padding: "12px 14px", fontSize: 14,
-              fontFamily: "inherit", resize: "none", lineHeight: 1.6,
-              transition: "border-color .2s"
-            }}
-          />
-          <div style={{ fontSize: 11, color: msg.length > 200 ? C.red : C.dim, textAlign: "right", marginTop: 4 }}>
-            {msg.length}/300
-          </div>
-        </div>
-
-        {/* Quick templates */}
-        <div style={{ marginBottom: 14 }}>
-          <div style={{ fontSize: 11, color: C.sub, fontWeight: 700, letterSpacing: 0.5, marginBottom: 8 }}>QUICK TEMPLATES</div>
-          <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 4 }}>
-            {MSG_TEMPLATES.map((t, i) => (
-              <button key={i} onClick={() => setMsg(t.text)} style={{
-                whiteSpace: "nowrap", padding: "6px 12px", borderRadius: 20,
-                background: C.surface, border: `1px solid ${C.border}`,
-                color: C.sub, fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "inherit"
-              }}>{t.label}</button>
-            ))}
-          </div>
-        </div>
-
-        <Btn
-          onClick={sendMsg}
-          disabled={!msg.trim()}
-          style={{ width: "100%", fontSize: 15, padding: "14px", opacity: msg.trim() ? 1 : 0.4 }}
-        >
-          📢 Send to All Members
-        </Btn>
-      </Card>
-
-      {/* Message history */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-        <div style={{ fontSize: 12, color: C.sub, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase" }}>Sent Messages</div>
-        <div style={{ fontSize: 12, color: C.dim }}>{sentMsgs.length} total</div>
-      </div>
-
-      {/* Filter tabs */}
-      <div style={{ display: "flex", gap: 6, overflowX: "auto", marginBottom: 14 }}>
-        {["All", ...TAGS].map(f => (
-          <button key={f} onClick={() => setFilter(f)} style={{
-            whiteSpace: "nowrap", padding: "5px 12px", borderRadius: 20, border: "none",
-            background: filter === f ? C.accent : C.card,
-            color: filter === f ? "#0A0A0C" : C.sub,
-            fontWeight: 800, fontSize: 11, cursor: "pointer", fontFamily: "inherit"
-          }}>{f}</button>
-        ))}
-      </div>
-
-      {filtered.length === 0 ? (
-        <Card><div style={{ color: C.dim, fontSize: 13, textAlign: "center", padding: 12 }}>No messages sent yet.</div></Card>
-      ) : filtered.map(m => (
-        <Card key={m.id} style={{ marginBottom: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 10 }}>
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <Pill label={m.tag} color={TAG_COLORS[m.tag] || C.blue} />
-              <span style={{ fontSize: 11, color: C.dim }}>{m.time}</span>
-            </div>
-            <div style={{ fontSize: 11, color: C.sub, display: "flex", alignItems: "center", gap: 4 }}>
-              👁 {m.readers}
-            </div>
-          </div>
-          <div style={{
-            fontSize: 14, color: C.sub, lineHeight: 1.6,
-            borderLeft: `3px solid ${TAG_COLORS[m.tag] || C.blue}`,
-            paddingLeft: 12
-          }}>{m.text}</div>
-        </Card>
-      ))}
+            <Btn variant="ghost" style={{ width: "100%" }} onClick={() => setShowRenew(null)}>Cancel</Btn>
+          </Modal>
+        );
+      })()}
     </div>
   );
 }
@@ -904,9 +1021,8 @@ function Broadcast({ members }) {
 function PlansView({ members }) {
   return (
     <div style={{ padding: "20px 16px 100px" }}>
-      <div style={{ fontSize: 22, fontWeight: 900, color: C.text, marginBottom: 6 }}>Membership Plans</div>
-      <div style={{ fontSize: 13, color: C.sub, marginBottom: 22 }}>Your current plan offerings.</div>
-
+      <div style={{ fontSize: 22, fontWeight: 900, color: "#EEEEF5", marginBottom: 6 }}>Membership Plans</div>
+      <div style={{ fontSize: 13, color: "#7A7A90", marginBottom: 22 }}>Life Fitness Gym ke plans</div>
       {PLANS.map(p => {
         const count = members.filter(m => m.plan === p.name && m.status === "active").length;
         return (
@@ -914,18 +1030,17 @@ function PlansView({ members }) {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
               <div>
                 <div style={{ fontWeight: 900, fontSize: 18, color: p.color }}>{p.name}</div>
-                <div style={{ fontSize: 26, fontWeight: 900, color: C.text, marginTop: 4 }}>
-                  ${p.price}<span style={{ fontSize: 13, color: C.sub }}>{p.name === "Annual" ? "/yr" : "/mo"}</span>
-                </div>
+                <div style={{ fontSize: 11, color: "#7A7A90", marginTop: 2 }}>{p.duration} {p.duration === 1 ? "Mahina" : "Mahine"}</div>
+                <div style={{ fontSize: 26, fontWeight: 900, color: "#EEEEF5", marginTop: 4 }}>Rs.{p.price}</div>
               </div>
               <div style={{ background: p.color + "22", borderRadius: 12, padding: "10px 16px", textAlign: "center" }}>
                 <div style={{ fontSize: 22, fontWeight: 900, color: p.color }}>{count}</div>
-                <div style={{ fontSize: 11, color: C.sub }}>members</div>
+                <div style={{ fontSize: 11, color: "#7A7A90" }}>members</div>
               </div>
             </div>
-            <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 12 }}>
+            <div style={{ borderTop: "1px solid #25252D", paddingTop: 12 }}>
               {p.features.map((f, i) => (
-                <div key={i} style={{ fontSize: 13, color: C.sub, marginBottom: 6, display: "flex", gap: 8 }}>
+                <div key={i} style={{ fontSize: 13, color: "#7A7A90", marginBottom: 6, display: "flex", gap: 8 }}>
                   <span style={{ color: p.color }}>✓</span> {f}
                 </div>
               ))}
@@ -939,57 +1054,59 @@ function PlansView({ members }) {
 
 // ── Nav ───────────────────────────────────────────────────────────────────────
 const NAV = [
-  { id: "dashboard",  icon: "📊", label: "Home" },
-  { id: "members",    icon: "👥", label: "Members" },
-  { id: "classes",    icon: "🏋️", label: "Classes" },
-  { id: "billing",    icon: "💰", label: "Billing" },
-  { id: "broadcast",  icon: "📢", label: "Broadcast" },
-  { id: "holidays",   icon: "🔔", label: "Holidays" },
-  { id: "plans",      icon: "📋", label: "Plans" },
+  { id: "dashboard", icon: "📊", label: "Home" },
+  { id: "members",   icon: "👥", label: "Members" },
+  { id: "billing",   icon: "💰", label: "Billing" },
+  { id: "plans",     icon: "📋", label: "Plans" },
 ];
 
-// ── App ───────────────────────────────────────────────────────────────────────
 export default function App() {
   const [tab, setTab] = useState("dashboard");
-  const [members, setMembers] = useState(SEED_MEMBERS);
-  const [classes, setClasses] = useState(SEED_CLASSES);
+  const [members, setMembers] = useState([]);
 
-  const [holidays, setHolidays] = useState(SEED_HOLIDAYS);
+  // Jab bhi din/mahina badle (paidTill nikal jaye), automatically unpaid mark kar do
+  useEffect(() => {
+    setMembers(ms => applyAutoUnpaid(ms));
+    const interval = setInterval(() => {
+      setMembers(ms => applyAutoUnpaid(ms));
+    }, 60 * 60 * 1000); // har 1 ghante mein dobara check
+    return () => clearInterval(interval);
+  }, []);
 
-  const pages = { dashboard: Dashboard, members: Members, classes: Classes, billing: Billing, broadcast: Broadcast, holidays: Holidays, plans: PlansView };
+  const resetData = () => { setMembers([]); setTab("dashboard"); };
+
+  const pages = { dashboard: Dashboard, members: Members, billing: Billing, plans: PlansView };
   const Page = pages[tab];
 
   return (
     <div style={{
-      background: C.bg, minHeight: "100vh", maxWidth: 430, margin: "0 auto",
+      background: "#0A0A0C", minHeight: "100vh", maxWidth: 430, margin: "0 auto",
       fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
-      color: C.text, position: "relative"
+      color: "#EEEEF5", position: "relative"
     }}>
-      {/* Top bar */}
       <div style={{
         position: "sticky", top: 0, zIndex: 10,
-        background: C.bg + "EE", backdropFilter: "blur(12px)",
-        borderBottom: `1px solid ${C.border}`,
+        background: "#0A0A0CEE", backdropFilter: "blur(12px)",
+        borderBottom: "1px solid #25252D",
         padding: "14px 20px 10px",
         display: "flex", alignItems: "center", justifyContent: "space-between"
       }}>
-        <div style={{ fontSize: 20, fontWeight: 900, letterSpacing: -0.5 }}>
-          <span style={{ color: C.accent }}>GYM</span>
-          <span style={{ color: C.text }}>OS</span>
+        <div style={{ fontSize: 15, fontWeight: 900, letterSpacing: -0.5 }}>
+          <span style={{ color: "#C8F135" }}>LIFE</span>
+          <span style={{ color: "#EEEEF5" }}> FITNESS GYM</span>
         </div>
-        <div style={{ fontSize: 11, color: C.sub, fontWeight: 700, background: C.surface, padding: "4px 10px", borderRadius: 20 }}>
-          {members.filter(m => m.status === "active").length} active members
+        <div style={{ fontSize: 11, color: "#7A7A90", fontWeight: 700, background: "#131316", padding: "4px 10px", borderRadius: 20 }}>
+          {members.filter(m => m.status === "active").length} active
         </div>
       </div>
 
-      <Page members={members} setMembers={setMembers} classes={classes} setClasses={setClasses} holidays={holidays} setHolidays={setHolidays} />
+      <Page members={members} setMembers={setMembers} onReset={resetData} />
 
-      {/* Bottom nav */}
       <div style={{
         position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)",
         width: "100%", maxWidth: 430,
-        background: C.card + "F5", backdropFilter: "blur(16px)",
-        borderTop: `1px solid ${C.border}`,
+        background: "#1A1A1FF5", backdropFilter: "blur(16px)",
+        borderTop: "1px solid #25252D",
         display: "flex", justifyContent: "space-around",
         padding: "8px 0 18px", zIndex: 100
       }}>
@@ -997,7 +1114,7 @@ export default function App() {
           <button key={n.id} onClick={() => setTab(n.id)} style={{
             display: "flex", flexDirection: "column", alignItems: "center", gap: 3,
             background: "none", border: "none", cursor: "pointer",
-            color: tab === n.id ? C.accent : C.dim,
+            color: tab === n.id ? "#C8F135" : "#45455A",
             padding: "4px 6px", borderRadius: 10, fontFamily: "inherit"
           }}>
             <span style={{ fontSize: 19 }}>{n.icon}</span>
