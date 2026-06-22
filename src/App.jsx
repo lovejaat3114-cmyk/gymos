@@ -1080,7 +1080,7 @@ export default function App() {
 
   return (
     <div style={{
-      background: "#0A0A0C", minHeight: "100vh", maxWidth: 430, margin: "0 auto",
+      background: "#0A0A0C", minHeight: "100vh", width: "100%", maxWidth: 430, margin: "0 auto", overflowX: "hidden",
       fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
       color: "#EEEEF5", position: "relative"
     }}>
